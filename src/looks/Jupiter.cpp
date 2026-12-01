@@ -20,13 +20,13 @@ constexpr float    UMAX_UNHEALTHY = 0.25f;
 // The health check's reduction, per cell: |u| and the density's min and max; |u| and the
 // density summed (the means); velocity and density must be finite.
 constexpr const char* HEALTH_CELL = R"GLSL(
-uniform sampler2D fluidState; // f8, ux, uy, rho
+uniform sampler2D fluidState; // ux, uy, rho, f8
 void cell(ivec2 c, out vec4 mx, out vec3 sm, out vec4 chk) {
     vec4  f = texelFetch(fluidState, c, 0);
-    float u = length(f.yz);
-    mx  = vec4(u, -f.w, f.w, 0.0);
-    sm  = vec3(u, f.w, 0.0);
-    chk = vec4(f.yzw, 0.0);
+    float u = length(f.xy);
+    mx  = vec4(u, -f.z, f.z, 0.0);
+    sm  = vec3(u, f.z, 0.0);
+    chk = vec4(f.xyz, 0.0);
 }
 )GLSL";
 

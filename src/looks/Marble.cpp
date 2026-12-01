@@ -41,10 +41,10 @@ constexpr float UMAX_BLOWN = 0.4f, DMAX_RUNAWAY = 16.0f;
 // density summed; the displacement, |u| and the density must be finite.
 constexpr const char* HEALTH_CELL = R"GLSL(
 uniform sampler2D dispTex;    // dx, dy, |u|
-uniform sampler2D fluidState; // f8, ux, uy, rho
+uniform sampler2D fluidState; // ux, uy, rho, f8
 void cell(ivec2 c, out vec4 mx, out vec3 sm, out vec4 chk) {
     vec4  d   = texelFetch(dispTex, c, 0);
-    float rho = texelFetch(fluidState, c, 0).w;
+    float rho = texelFetch(fluidState, c, 0).z;
     mx  = vec4(d.z, dot(d.xy, d.xy), -rho, rho);
     sm  = vec3(rho, 0.0, 0.0);
     chk = vec4(d.xyz, rho);

@@ -5,11 +5,13 @@
 // reference/b7-sketch.html. Periodic in x; in y either periodic or closed by
 // bounce-back walls above the first and below the last row.
 //
-// Lattice layout, one ping-pong pair of four colour attachments written by one draw:
+// Lattice layout, one ping-pong pair of three colour attachments written by one draw:
 //   0  RGBA32F  (f0, f1, f2, f3)
 //   1  RGBA32F  (f4, f5, f6, f7)
-//   2  RGBA32F  (f8, ux, uy, rho)    as the sketch's F2: stats() reads only this one
-//   3  RG32F    (ux, uy)             velocity(): what the fields and the looks sample
+//   2  RGBA32F  (ux, uy, rho, f8)    the sketch's F2 reordered: velocity() (its .xy is what
+//                                    the fields and the looks sample), state() (health), stats()
+// (The velocity once had its own RG32F attachment, a copy of 2's: dropping that write took
+// 5-7% off the step on an iGPU, where the step is bound by its memory traffic.)
 // Directions: CX = (0, 1, 0, -1, 0, 1, -1, -1, 1), CY = (0, 0, 1, 0, -1, 1, 1, -1, -1),
 // y grows with the row index (row 0 the top, as in Fields.hpp). The velocity written
 // out is the half-force-corrected u + F / (2 rho), lattice cells per step.
@@ -43,8 +45,8 @@ class CFluid {
     void                init();                                       // rest state, rho 1
     const Gl::SProgram& program() const;                              // the step program: set force uniforms on it before step()
     void                step();                                       // one LBM step
-    GLuint              velocity() const;                             // RG32F (ux, uy), same size as the lattice, valid after step()
-    GLuint              state() const { return m_tex[m_cur][2]; }     // RGBA32F (f8, ux, uy, rho): for a health check's reduction
+    GLuint              velocity() const;                             // RGBA32F, (ux, uy) in .xy, same size as the lattice, valid after step()
+    GLuint              state() const { return m_tex[m_cur][2]; }     // RGBA32F (ux, uy, rho, f8): for a health check's reduction
     struct SStats {
         float umax, umean, rhoMin, rhoMax;
         bool  bad;         // any NaN/Inf, or umax > 0.4, or rhoMin <= 0
@@ -60,7 +62,7 @@ class CFluid {
     void release();
 
     SFluidSpec   m_spec{};
-    GLuint       m_tex[2][4] = {};
+    GLuint       m_tex[2][3] = {};
     GLuint       m_fb[2]     = {};
     int          m_cur       = 0;
     Gl::SProgram m_step;

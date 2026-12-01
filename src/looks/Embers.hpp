@@ -49,6 +49,7 @@
 #include "core/Reduce.hpp"
 #include "gl/Gl.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -129,6 +130,7 @@ class CEmbersLook final : public ILook {
     // axis' rounded in proportion to it. No GL.
     struct SPeriods {
         int bed1[2], bed2[2], flick[2];
+        int rows() const { return std::max(bed1[1], bed2[1]); } // the bed's noise rows (y periods)
     };
     static SPeriods bedPeriods(int w, int h);
     // The sketch's drift of the bed's layers and the flicker at step t, reduced modulo
@@ -189,8 +191,15 @@ class CEmbersLook final : public ILook {
     } m_blurU;
     SCoalU m_bakeCoalU, m_picCoalU;
     struct {
-        GLint heat = -1, prox = -1, keyA = -1, keyB = -1, blend = -1, view = -1, bed = -1, pulse = -1, fade = -1;
+        GLint heat = -1, rows = -1, lattice = -1, keyA = -1, keyB = -1, blend = -1, view = -1, bed = -1, pulse = -1, fade = -1;
     } m_picU;
+    // the baked picture's first pass (EmbersShaders::PICTURE_ROWS) and its target, N x the rows it needs
+    Gl::SProgram m_rowsProg;
+    struct {
+        GLint heat = -1, prox = -1, bed = -1, columns = -1;
+    } m_rowsU;
+    GLuint m_rowsTex = 0, m_rowsFb = 0;
+    int    m_rowsN = 0, m_rowsH = 0;
 
     std::array<SStirrer, 3> m_stirrers{};
     int                     m_hashBase[2] = {0, 0};

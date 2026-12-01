@@ -66,7 +66,7 @@ inline constexpr double HEALTH_SECONDS = 2.0;
 struct SGlobalState {
     std::vector<Hyprutils::Signal::CHyprSignalListener> listeners;
     SP<CEventLoopTimer>                                 frameTimer;
-    SP<SHyprCtlCommand>                                 ctlCommand;
+    SP<IPC::Socket1::SCommand>                                 ctlCommand;
     SSettings                                           settings;
     // one look per monitor, by monitor id; made on the monitor's first frame
     std::unordered_map<int64_t, SMonitorLook> sims;

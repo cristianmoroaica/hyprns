@@ -19,8 +19,9 @@ A GPU time budget per monitor keeps the cost down on slower GPUs (see "Cost").
 
 ## Requirements
 
-- Hyprland 0.56.2. The plugin is built and tested against 0.56.2 only. The plugin API is
-  not stable between releases: other versions may not build.
+- Hyprland 0.57 (built and run on 0.57.2). Earlier releases (0.56.x) no longer build: 0.57
+  changed the render context, IPC and render-stage APIs. The plugin API is not stable
+  between releases: other versions may not build.
 - A GPU and driver with OpenGL ES 3.2, which is what Hyprland renders with.
 - The Hyprland headers (`pkg-config hyprland`), pixman, libdrm, a C++23 compiler (built with
   GCC), make.

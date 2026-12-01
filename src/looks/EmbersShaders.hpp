@@ -328,6 +328,53 @@ void main() {
 }
 )GLSL";
 
+// The baked picture's first pass (BAKED only; the sketch's path keeps the per-pixel sums):
+// the x halves of what the picture reads along the lattice's rows, once per picture column
+// j of N and row r, so that a pixel does only the y halves. All three are separable with
+// the same sums: r = the heat's x B-spline at lattice row r (4 taps), g / b = the bed's
+// layer 1 / 2 mixed along x at noise row r (2 hashes each, r < the layer's period), a =
+// the proximity lerped along x at lattice row r (2 taps).
+inline constexpr const char* PICTURE_ROWS = R"GLSL(
+uniform sampler2D heat;
+uniform sampler2D prox;
+uniform vec4 picBed;
+uniform int columns;
+layout(location = 0) out vec4 o;
+
+float bedRow(float x, int per, int r) {
+    float fl = floor(x);
+    float f  = x - fl;
+    f        = f * f * (3.0 - 2.0 * f);
+    int   x0 = wrapIndex(int(fl), per);
+    return mix(fh(vec2(float(x0), float(r))), fh(vec2(float(nextIndex(x0, per)), float(r))), f);
+}
+void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy);
+    ivec2 hs = textureSize(heat, 0);
+    float tx = (float(at.x) + 0.5) / float(columns);
+    vec4  res = vec4(0.0);
+    if (at.y < hs.y) {
+        float p = tx * float(hs.x) - 0.5;
+        float b = floor(p);
+        vec2  w[4];
+        bsplineWeights(vec2(p - b), w);
+        ivec4 xs, ys;
+        cellQuad(ivec2(int(b), 0), hs, true, xs, ys);
+        for (int x = 0; x < 4; x++)
+            res.r += w[x].x * texelFetch(heat, ivec2(xs[x], at.y), 0).r;
+        // bilinear's x: the same cell origin as its cellPair
+        float f  = p - b;
+        int   x0 = wrapIndex(int(b), hs.x);
+        res.a    = mix(texelFetch(prox, ivec2(x0, at.y), 0).r, texelFetch(prox, ivec2(nextIndex(x0, hs.x), at.y), 0).r, f);
+    }
+    if (at.y < bedPer.y)
+        res.g = bedRow(tx * float(bedPer.x) + picBed.x, bedPer.x, at.y);
+    if (at.y < bedPer.w)
+        res.b = bedRow(tx * float(bedPer.z) - picBed.z, bedPer.z, at.y);
+    o = res;
+}
+)GLSL";
+
 // The picture (firePicSrc, TEX 3, from above). The heat by the B-spline (16 taps, the
 // page's tcub: the same cubic B-spline from four bilinear taps), the bed's glow, the coal
 // layer (BAKED: one tap of each shown key, blended; else per pixel, the sketch's path),
@@ -337,9 +384,11 @@ void main() {
 // with id at the key's 8 bits, k / 255: (255 + 2k) pulse, pulse = time 2e-3 / 510 mod 2 pi
 // from C++. fade scales the picture to black.
 inline constexpr const char* PICTURE = R"GLSL(
+#if !BAKED
 uniform sampler2D heat;
-#if BAKED
-uniform sampler2D prox;
+#else
+uniform sampler2D rows; // PICTURE_ROWS
+uniform int lattice;    // the lattice's rows
 uniform sampler2D keyA;
 uniform sampler2D keyB;
 uniform float blend;
@@ -361,9 +410,33 @@ vec3 ramp(float t) {
 void main() {
     vec2  t    = vec2(v_texcoord.x, 1.0 - v_texcoord.y); // the one flip: y up
     vec2  pix  = t * view;
+#if BAKED
+    int   cols = textureSize(rows, 0).x;
+    int   column = clamp(int(v_texcoord.x * float(cols)), 0, cols - 1);
+    // the heat: the B-spline's y half over the rows' x halves
+    float py = t.y * float(lattice) - 0.5;
+    float by = floor(py);
+    float fy = py - by;
+    vec2  wy[4];
+    bsplineWeights(vec2(fy), wy);
+    ivec4 xs, ys;
+    cellQuad(ivec2(0, int(by)), ivec2(1, lattice), true, xs, ys);
+    float T = 0.0;
+    for (int y = 0; y < 4; y++)
+        T += wy[y].y * texelFetch(rows, ivec2(column, ys[y]), 0).r;
+    // the bed: fnp's y mix of the rows' x mixes, per layer
+    float l1 = t.y * float(bedPer.y) + picBed.y, l2 = t.y * float(bedPer.w) - picBed.w;
+    float f1 = l1 - floor(l1), f2 = l2 - floor(l2);
+    f1       = f1 * f1 * (3.0 - 2.0 * f1);
+    f2       = f2 * f2 * (3.0 - 2.0 * f2);
+    int   a1 = wrapIndex(int(floor(l1)), bedPer.y), a2 = wrapIndex(int(floor(l2)), bedPer.w);
+    float bv = 0.6 * mix(texelFetch(rows, ivec2(column, a1), 0).g, texelFetch(rows, ivec2(column, nextIndex(a1, bedPer.y)), 0).g, f1) +
+               0.4 * mix(texelFetch(rows, ivec2(column, a2), 0).b, texelFetch(rows, ivec2(column, nextIndex(a2, bedPer.w)), 0).b, f2);
+#else
     vec2  hs   = vec2(textureSize(heat, 0));
     float T    = bicubic(heat, t * hs, true).r;
     float bv   = bedv(t, picBed);
+#endif
     float glow = smoothstep(LO - 0.25, LO, bv);
 #if BAKED
     vec4  kc   = mix(texture(keyA, t), texture(keyB, t), blend);
@@ -380,7 +453,8 @@ void main() {
     vec3  cB    = BG + K1 * 0.25 * glow * (0.4 + 0.6 * idm);
     cB          = mix(cB, ramp(Td * 0.35), smoothstep(0.05, 0.4, Td) * 0.8);
 #if BAKED
-    float Pn = smoothstep(0.0, 0.35, bilinear(prox, t * hs, true).r);
+    int   p0 = wrapIndex(int(by), lattice); // bilinear's y: the heat's cell origin, the proximity's size
+    float Pn = smoothstep(0.0, 0.35, mix(texelFetch(rows, ivec2(column, p0), 0).a, texelFetch(rows, ivec2(column, nextIndex(p0, lattice)), 0).a, fy));
 #else
     float P = 0.0, Wt = 0.0;
     for (int k = 0; k < 32; k++) {

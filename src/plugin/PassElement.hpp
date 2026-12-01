@@ -11,9 +11,9 @@ class CNsPassElement : public IPassElement {
     CNsPassElement()           = default;
     ~CNsPassElement() override = default;
 
-    std::vector<UP<IPassElement>> draw() override;
-    [[nodiscard]] bool            needsLiveBlur() override { return false; }
-    [[nodiscard]] bool            needsPrecomputeBlur() override { return false; }
+    std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override;
+    [[nodiscard]] bool            needsLiveBlur(Render::CRenderContext&) override { return false; }
+    [[nodiscard]] bool            needsPrecomputeBlur(Render::CRenderContext&) override { return false; }
 
     [[nodiscard]] const char*      passName() override { return "CNsPassElement"; }
     [[nodiscard]] ePassElementType type() override { return EK_CUSTOM; }

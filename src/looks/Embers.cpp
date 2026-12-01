@@ -46,10 +46,10 @@ constexpr uint64_t ALIVE_AFTER = 960;
 // density summed; heat, |u| and the density must be finite.
 constexpr const char* HEALTH_CELL = R"GLSL(
 uniform sampler2D heatTex;    // heat, |u|
-uniform sampler2D fluidState; // f8, ux, uy, rho
+uniform sampler2D fluidState; // ux, uy, rho, f8
 void cell(ivec2 c, out vec4 mx, out vec3 sm, out vec4 chk) {
     vec2  h   = texelFetch(heatTex, c, 0).xy;
-    float rho = texelFetch(fluidState, c, 0).w;
+    float rho = texelFetch(fluidState, c, 0).z;
     mx  = vec4(h.y, h.x, -rho, rho);
     sm  = vec3(rho, 0.0, 0.0);
     chk = vec4(h, rho, 0.0);
@@ -168,6 +168,10 @@ void CEmbersLook::release() {
     Gl::destroy(m_blurProg);
     Gl::destroy(m_bakeProg);
     Gl::destroy(m_picture);
+    Gl::destroy(m_rowsProg);
+    Gl::destroyFramebuffer(m_rowsFb);
+    Gl::destroyTexture(m_rowsTex);
+    m_rowsN = m_rowsH = 0;
     m_health.release();
     m_w = m_h = m_pw = m_ph = 0;
 }
@@ -293,6 +297,11 @@ bool CEmbersLook::build(const SGeometry& g, float quality, std::string* error) {
         if (!blurP)
             return fail(std::format("the embers blur shader failed to compile: {}", log));
         m_blurProg = *blurP;
+        auto rowsP = Gl::compile(head + GLSL_BILINEAR + GLSL_BICUBIC + EmbersShaders::BED + EmbersShaders::PICTURE_ROWS, &log);
+        if (!rowsP)
+            return fail(std::format("the embers picture's row shader failed to compile: {}", log));
+        m_rowsProg = *rowsP;
+        m_rowsU    = {m_rowsProg.uniform("heat"), m_rowsProg.uniform("prox"), m_rowsProg.uniform("picBed"), m_rowsProg.uniform("columns")};
         for (int i = 0; i < 2; i++) {
             m_blurTex[i] = Gl::texture(GL_R32F, W, H, GL_NEAREST);
             m_blurFb[i]  = Gl::framebuffer({m_blurTex[i]});
@@ -314,7 +323,7 @@ bool CEmbersLook::build(const SGeometry& g, float quality, std::string* error) {
         glUniform1fv(m_blurU.wk, 15, wf);
     }
     const auto& pp = m_picture;
-    m_picU         = {pp.uniform("heat"), pp.uniform("prox"), pp.uniform("keyA"), pp.uniform("keyB"), pp.uniform("blend"),
+    m_picU         = {pp.uniform("heat"), pp.uniform("rows"), pp.uniform("lattice"), pp.uniform("keyA"), pp.uniform("keyB"), pp.uniform("blend"),
                       pp.uniform("view"), pp.uniform("picBed"), pp.uniform("pulseTheta"), pp.uniform("fade")};
     // the programs of the other path are not compiled: their locations stay -1
     if (m_sketch)
@@ -330,7 +339,8 @@ bool CEmbersLook::build(const SGeometry& g, float quality, std::string* error) {
         std::swap(drift[0], drift[1]);
         std::swap(drift[2], drift[3]);
     }
-    for (const Gl::SProgram* p : {&m_heat.program(), static_cast<const Gl::SProgram*>(&m_picture), static_cast<const Gl::SProgram*>(&m_bakeProg)})
+    for (const Gl::SProgram* p : {&m_heat.program(), static_cast<const Gl::SProgram*>(&m_picture), static_cast<const Gl::SProgram*>(&m_bakeProg),
+                                 static_cast<const Gl::SProgram*>(&m_rowsProg)})
         if (p->id) {
             Gl::use(*p);
             glUniform2i(p->uniform("hashBase"), m_hashBase[0], m_hashBase[1]);
@@ -558,16 +568,41 @@ void CEmbersLook::draw(GLuint fbo, int x, int y, int w, int h, const std::array<
     if (!m_w || !m_picture.id)
         return;
     const bool shown = m_sketch || m_bake.showing(); // black until a whole pair exists
-    Gl::use(m_picture);
-    Gl::bind(0, m_heat.texture());
-    glUniform1i(m_picU.heat, 0);
-    if (m_sketch)
-        setCoal(m_picCoalU, static_cast<double>(m_steps));
-    else {
+    if (!m_sketch) {
+        // the rows pass: the picture's columns run along the target's x, or its y on a rotated monitor
+        const int n  = std::abs(proj[0]) >= std::abs(proj[1]) ? w : h;
+        const int rh = std::max(m_h, bedPeriods(m_w, m_h).rows());
+        if (n != m_rowsN || rh != m_rowsH) {
+            Gl::destroyFramebuffer(m_rowsFb);
+            Gl::destroyTexture(m_rowsTex);
+            m_rowsN = m_rowsH = 0;
+            m_rowsTex         = Gl::texture(GL_RGBA32F, n, rh, GL_NEAREST);
+            m_rowsFb          = Gl::framebuffer({m_rowsTex});
+            if (!m_rowsFb)
+                return;
+            m_rowsN = n;
+            m_rowsH = rh;
+        }
+        Gl::use(m_rowsProg);
+        Gl::bind(0, m_heat.texture());
         Gl::bind(1, m_blurTex[1]);
+        glUniform1i(m_rowsU.heat, 0);
+        glUniform1i(m_rowsU.prox, 1);
+        glUniform1i(m_rowsU.columns, n);
+        setNoise(m_rowsU.bed, -1, static_cast<double>(m_steps));
+        Gl::pass(m_rowsProg, m_rowsFb, 0, 0, n, rh);
+    }
+    Gl::use(m_picture);
+    if (m_sketch) {
+        Gl::bind(0, m_heat.texture());
+        glUniform1i(m_picU.heat, 0);
+        setCoal(m_picCoalU, static_cast<double>(m_steps));
+    } else {
+        Gl::bind(0, m_rowsTex);
         Gl::bind(2, m_bake.previous());
         Gl::bind(3, m_bake.next());
-        glUniform1i(m_picU.prox, 1);
+        glUniform1i(m_picU.rows, 0);
+        glUniform1i(m_picU.lattice, m_h);
         glUniform1i(m_picU.keyA, 2);
         glUniform1i(m_picU.keyB, 3);
         glUniform1f(m_picU.blend, m_bake.blend());

@@ -27,7 +27,8 @@
 //   since.
 //   reset() only marks the state: the GL work happens in the next advance().
 //
-// Per fluid step: 1 fluid pass + 6 chemistry passes; per drawn frame: 1 picture pass.
+// Per fluid step: 1 fluid pass + 6 chemistry passes; per drawn frame: 2 picture passes
+// (the B-spline along x at lattice height, then along y per pixel).
 
 #include "core/Fluid.hpp"
 #include "core/Look.hpp"
@@ -94,8 +95,15 @@ class CPatternLook final : public ILook {
         GLint chem = -1, vel = -1, size = -1, invShort = -1, n1i = -1, n1f = -1, n2i = -1, n2f = -1, seed = -1;
     } m_stepU;
     struct {
-        GLint chem = -1, fade = -1;
+        GLint rows = -1, lattice = -1, fade = -1;
     } m_picU;
+    // the picture's first pass (PatternShaders::PICTURE_ROWS) and its target, N x m_h
+    Gl::SProgram m_rows;
+    struct {
+        GLint chem = -1, columns = -1;
+    } m_rowsU;
+    GLuint m_rowsTex = 0, m_rowsFb = 0;
+    int    m_rowsN   = 0;
     struct {
         GLint stir = -1, env = -1, drag = -1;
     } m_forceU;

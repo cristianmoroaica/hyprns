@@ -128,16 +128,17 @@ static void onFrameTimer(SP<CEventLoopTimer> self, void*) {
     self->updateTimeout(frameInterval());
 }
 
-static void onRenderStage(eRenderStage stage) {
-    if (stage != RENDER_POST_WALLPAPER || !g_pGlobalState)
+static void onRenderStage(const Event::SRenderStageEvent& event) {
+    if (event.stage != RENDER_POST_WALLPAPER || !g_pGlobalState || !event.context)
         return;
+    auto& ctx = event.context->get();
     const auto& settings = g_pGlobalState->settings;
-    const auto  monitor  = g_pHyprRenderer->m_renderData.pMonitor.lock();
+    const auto  monitor  = ctx.m_data.pMonitor.lock();
     if (!settings.enabled || !monitor || !settings.wantsMonitor(monitor->m_name))
         return;
     // Every render of the monitor gets the wallpaper, screenshots and workspace
     // snapshots included: they would otherwise show the background layer instead.
-    g_pHyprRenderer->m_renderPass.add(makeUnique<CNsPassElement>());
+    g_pHyprRenderer->currentPass(ctx).add(makeUnique<CNsPassElement>());
 }
 
 static void onConfigReloaded() {
@@ -176,9 +177,9 @@ static std::string budgetLine(const SMonitorLook& m) {
     return out;
 }
 
-static std::string ctlStatus(eHyprCtlOutputFormat format) {
+static std::string ctlStatus(IPC::Socket1::eOutputFormat format) {
     const auto& state = *g_pGlobalState;
-    const bool  json  = format == eHyprCtlOutputFormat::FORMAT_JSON;
+    const bool  json  = format == IPC::Socket1::FORMAT_JSON;
     std::string out   = json ? "{\"monitors\": [" : "";
     bool        first = true;
     for (const auto& monitor : State::monitorState()->monitors()) {
@@ -223,7 +224,7 @@ static std::string ctlStatus(eHyprCtlOutputFormat format) {
     return out;
 }
 
-static std::string onHyprCtl(eHyprCtlOutputFormat format, std::string request) {
+static std::string onHyprCtl(IPC::Socket1::eOutputFormat format, std::string request) {
     if (!g_pGlobalState)
         return "hyprns: not loaded\n";
     std::string_view rest{request};
@@ -290,10 +291,10 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     g_pGlobalState->settings = readConfig();
 
     auto& listeners = g_pGlobalState->listeners;
-    listeners.push_back(Event::bus()->m_events.render.stage.listen([](eRenderStage stage) { onRenderStage(stage); }));
+    listeners.push_back(Event::bus()->m_events.render.stage.listen([](Event::SRenderStageEvent event) { onRenderStage(event); }));
     listeners.push_back(Event::bus()->m_events.config.reloaded.listen([] { onConfigReloaded(); }));
 
-    g_pGlobalState->ctlCommand = HyprlandAPI::registerHyprCtlCommand(handle, SHyprCtlCommand{.name = PLUGIN_NAME, .exact = false, .fn = onHyprCtl});
+    g_pGlobalState->ctlCommand = HyprlandAPI::registerHyprCtlCommand(handle, IPC::Socket1::SCommand{.name = PLUGIN_NAME, .match = IPC::Socket1::COMMAND_MATCH_PREFIX, .handler = [](const IPC::Socket1::SRequest& r) -> IPC::Socket1::SResponse { return onHyprCtl(r.format, r.command); }});
 
     g_pGlobalState->frameTimer = makeShared<CEventLoopTimer>(frameInterval(), onFrameTimer, nullptr);
     g_pEventLoopManager->addTimer(g_pGlobalState->frameTimer);
@@ -321,7 +322,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     // The render pass keeps the last frame's elements until the next frame: one left
     // there is destroyed through this library's vtable after dlclose (seen: SEGV on
     // the first frame after `hyprctl plugin unload`, 2026-11-15, nested test).
-    g_pHyprRenderer->m_renderPass.removeAllOfType("CNsPassElement");
+    g_pHyprRenderer->context().m_pass.removeAllOfType("CNsPassElement");
     // The GL objects are deleted here, in Hyprland's one EGL context (made current, not
     // assumed to be).
     if (Render::GL::g_pHyprOpenGL)

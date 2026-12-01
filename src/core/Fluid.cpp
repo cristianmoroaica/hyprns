@@ -26,13 +26,12 @@ const float RHO_FLOOR = 1.0e-3;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
-layout(location = 3) out vec2 o3;
 float fetchQ(int q, ivec2 c) {
     if (q < 4)
         return texelFetch(F0, c, 0)[q];
     if (q < 8)
         return texelFetch(F1, c, 0)[q - 4];
-    return texelFetch(F2, c, 0).x;
+    return texelFetch(F2, c, 0).w;
 }
 )GLSL";
 
@@ -96,8 +95,7 @@ void main() {
     vec2 uo = u + 0.5 * F / rd;
     o0 = vec4(f[0], f[1], f[2], f[3]);
     o1 = vec4(f[4], f[5], f[6], f[7]);
-    o2 = vec4(f[8], uo, rho);
-    o3 = uo;
+    o2 = vec4(uo, rho, f[8]);
 }
 )GLSL";
 
@@ -149,12 +147,11 @@ bool CFluid::build(const SFluidSpec& spec, std::string* error) {
     for (int i = 0; i < 2; i++) {
         for (int k = 0; k < 3; k++)
             m_tex[i][k] = Gl::texture(GL_RGBA32F, spec.w, spec.h, GL_NEAREST);
-        m_tex[i][3] = Gl::texture(GL_RG32F, spec.w, spec.h, GL_NEAREST);
-        m_fb[i]     = Gl::framebuffer({m_tex[i][0], m_tex[i][1], m_tex[i][2], m_tex[i][3]});
+        m_fb[i] = Gl::framebuffer({m_tex[i][0], m_tex[i][1], m_tex[i][2]});
     }
     if (!m_fb[0] || !m_fb[1]) {
         if (error)
-            *error = std::format("the fluid's {}x{} float framebuffers (3 x RGBA32F + RG32F) are incomplete", spec.w, spec.h);
+            *error = std::format("the fluid's {}x{} float framebuffers (3 x RGBA32F) are incomplete", spec.w, spec.h);
         release();
         return false;
     }
@@ -168,14 +165,12 @@ void CFluid::init() {
     // the equilibrium at rest, rho 1: the weights themselves
     const GLfloat f03[4] = {4.0f / 9, 1.0f / 9, 1.0f / 9, 1.0f / 9};
     const GLfloat f47[4] = {1.0f / 9, 1.0f / 36, 1.0f / 36, 1.0f / 36};
-    const GLfloat f8u[4] = {1.0f / 36, 0, 0, 1};
-    const GLfloat zero[4] = {0, 0, 0, 0};
+    const GLfloat uf8[4] = {0, 0, 1, 1.0f / 36};
     for (GLuint fb : m_fb) {
         glBindFramebuffer(GL_FRAMEBUFFER, fb);
         glClearBufferfv(GL_COLOR, 0, f03);
         glClearBufferfv(GL_COLOR, 1, f47);
-        glClearBufferfv(GL_COLOR, 2, f8u);
-        glClearBufferfv(GL_COLOR, 3, zero);
+        glClearBufferfv(GL_COLOR, 2, uf8);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     m_cur = 0;
@@ -201,7 +196,7 @@ void CFluid::step() {
 }
 
 GLuint CFluid::velocity() const {
-    return m_tex[m_cur][3];
+    return m_tex[m_cur][2];
 }
 
 CFluid::SStats CFluid::stats() {
@@ -225,7 +220,7 @@ CFluid::SStats CFluid::stats() {
     double sum = 0, rsum = 0;
     float  umax = 0, rmin = INFINITY, rmax = -INFINITY;
     for (size_t i = 0; i < n; i++) {
-        const float ux = px[i * 4 + 1], uy = px[i * 4 + 2], rho = px[i * 4 + 3];
+        const float ux = px[i * 4 + 0], uy = px[i * 4 + 1], rho = px[i * 4 + 2];
         if (!std::isfinite(ux) || !std::isfinite(uy) || !std::isfinite(rho)) {
             finite = false;
             continue;

@@ -40,10 +40,10 @@ constexpr float UMAX_BLOWN = 0.4f;
 // the density summed; a, b, glow and density must be finite.
 constexpr const char* HEALTH_CELL = R"GLSL(
 uniform sampler2D chemTex;    // a, b, glow, |u|
-uniform sampler2D fluidState; // f8, ux, uy, rho
+uniform sampler2D fluidState; // ux, uy, rho, f8
 void cell(ivec2 c, out vec4 mx, out vec3 sm, out vec4 chk) {
     vec4  k   = texelFetch(chemTex, c, 0);
-    float rho = texelFetch(fluidState, c, 0).w;
+    float rho = texelFetch(fluidState, c, 0).z;
     mx  = vec4(k.w, -rho, rho, 0.0);
     sm  = vec3(k.y > 0.19 ? 1.0 : 0.0, k.z, rho);
     chk = vec4(k.xyz, rho);
@@ -84,6 +84,10 @@ void CPatternLook::release() {
         Gl::destroyTexture(tex);
     Gl::destroy(m_step);
     Gl::destroy(m_picture);
+    Gl::destroy(m_rows);
+    Gl::destroyFramebuffer(m_rowsFb);
+    Gl::destroyTexture(m_rowsTex);
+    m_rowsN = 0;
     m_health.release();
     m_w = m_h = 0;
 }
@@ -118,7 +122,12 @@ bool CPatternLook::build(const SGeometry& g, float quality, std::string* error) 
     if (!picture)
         return fail(std::format("the picture shader failed to compile: {}", log));
     m_picture = *picture;
-    m_picU    = {m_picture.uniform("chem"), m_picture.uniform("fade")};
+    m_picU    = {m_picture.uniform("rows"), m_picture.uniform("lattice"), m_picture.uniform("fade")};
+    auto rows = Gl::compile(std::string(GLSL_BILINEAR) + GLSL_BICUBIC + PatternShaders::PICTURE_ROWS, &log);
+    if (!rows)
+        return fail(std::format("the picture's row shader failed to compile: {}", log));
+    m_rows  = *rows;
+    m_rowsU = {m_rows.uniform("chem"), m_rows.uniform("columns")};
     if (!m_health.build(HEALTH_CELL, {"chemTex", "fluidState"}, &log))
         return fail(log);
 
@@ -311,9 +320,27 @@ void CPatternLook::advance(int steps) {
 void CPatternLook::draw(GLuint fbo, int x, int y, int w, int h, const std::array<GLfloat, 9>& proj, float fade) {
     if (!m_w || !m_picture.id)
         return;
-    Gl::use(m_picture);
+    // the picture's columns: v_texcoord.x runs along the target's x, or along its y on a rotated monitor
+    const int n = std::abs(proj[0]) >= std::abs(proj[1]) ? w : h;
+    if (n != m_rowsN) {
+        Gl::destroyFramebuffer(m_rowsFb);
+        Gl::destroyTexture(m_rowsTex);
+        m_rowsN   = 0;
+        m_rowsTex = Gl::texture(GL_RGBA32F, n, m_h, GL_NEAREST);
+        m_rowsFb  = Gl::framebuffer({m_rowsTex});
+        if (!m_rowsFb)
+            return;
+        m_rowsN = n;
+    }
+    Gl::use(m_rows);
     Gl::bind(0, m_chem[m_cur]);
-    glUniform1i(m_picU.chem, 0);
+    glUniform1i(m_rowsU.chem, 0);
+    glUniform1i(m_rowsU.columns, n);
+    Gl::pass(m_rows, m_rowsFb, 0, 0, n, m_h);
+    Gl::use(m_picture);
+    Gl::bind(0, m_rowsTex);
+    glUniform1i(m_picU.rows, 0);
+    glUniform1i(m_picU.lattice, m_h);
     glUniform1f(m_picU.fade, std::clamp(fade, 0.0f, 1.0f));
     Gl::pass(m_picture, fbo, x, y, w, h, proj);
 }

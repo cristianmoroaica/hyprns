@@ -114,11 +114,11 @@ void restartMean(SMonitorLook& m) {
 
 } // namespace
 
-std::vector<UP<IPassElement>> CNsPassElement::draw() {
+std::vector<UP<IPassElement>> CNsPassElement::draw(Render::CRenderContext& ctx) {
     if (!g_pGlobalState)
         return {};
 
-    const auto monitor = g_pHyprRenderer->m_renderData.pMonitor.lock();
+    const auto monitor = ctx.m_data.pMonitor.lock();
     if (!monitor)
         return {};
 
@@ -263,7 +263,7 @@ std::vector<UP<IPassElement>> CNsPassElement::draw() {
     // output with transform 1: an inverse-monitor texture transform, as for
     // sampling the framebuffer, turns the picture sideways.)
     const CBox box{0, 0, monitor->m_transformedSize.x, monitor->m_transformedSize.y};
-    Mat3x3     matrix = g_pHyprRenderer->projectBoxToTarget(box);
+    Mat3x3     matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
     matrix.transpose();
     // Opaque: the wallpaper replaces whatever the background layer drew.
     if (scaled)

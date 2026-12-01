@@ -127,20 +127,72 @@ void main() {
 // glow, the background. Everything is in lattice cells or per screen pixel (fwidth), so
 // the web keeps its size relative to the short side at any resolution or quality.
 // fade scales the picture to black, so a switch has no step.
-inline constexpr const char* PICTURE = R"GLSL(
+// The B-spline is separable, so the picture takes it in two passes: ROWS runs it along x
+// once per picture column and lattice row (N x lattice height texels, 4 taps each), and
+// PICTURE along y per pixel (4 taps of ROWS). The sums are the same, in the same order,
+// as bicubicGrad's 16 taps; a texture fetch is what this pass waits on (on a 2-CU iGPU the
+// 16 taps took 3.8 ms of a 2560x1440 frame).
+//
+// ROWS: texel (j, r) = the x B-spline of lattice row r at picture column j of N, for the
+// channels the picture reads: (b, glow, v, d/dx of b).
+inline constexpr const char* PICTURE_ROWS = R"GLSL(
 uniform sampler2D chem;
+uniform int columns;
+in vec2 v_texcoord;
+layout(location = 0) out vec4 fragColor;
+
+void main() {
+    ivec2 sz  = textureSize(chem, 0);
+    ivec2 at  = ivec2(gl_FragCoord.xy);
+    float p   = (float(at.x) + 0.5) / float(columns) * float(sz.x) - 0.5;
+    float b   = floor(p);
+    float f   = p - b;
+    vec2  w[4];
+    bsplineWeights(vec2(f), w);
+    float g = 1.0 - f;
+    float d[4] = float[4](-0.5 * g * g, 1.5 * f * f - 2.0 * f, -1.5 * f * f + f + 0.5, 0.5 * f * f);
+    ivec4 xs, ys;
+    cellQuad(ivec2(int(b), 0), sz, true, xs, ys);
+    vec4 row = vec4(0.0), rowDx = vec4(0.0);
+    for (int x = 0; x < 4; x++) {
+        vec4 v = texelFetch(chem, ivec2(xs[x], at.y), 0);
+        row += w[x].x * v;
+        rowDx += d[x] * v;
+    }
+    fragColor = vec4(row.yzw, rowDx.y);
+}
+)GLSL";
+
+inline constexpr const char* PICTURE = R"GLSL(
+uniform sampler2D rows; // PICTURE_ROWS
+uniform int lattice;    // lattice rows
 uniform float fade;
 in vec2 v_texcoord;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
-    vec2 sz   = vec2(textureSize(chem, 0));
-    vec2 cell = vec2(v_texcoord.x, 1.0 - v_texcoord.y) * sz; // the one flip: lattice row 0 is the bottom
-    vec4 dx, dy;
-    vec4 s = bicubicGrad(chem, cell, true, dx, dy);
+    int   cols = textureSize(rows, 0).x;
+    int   column = clamp(int(v_texcoord.x * float(cols)), 0, cols - 1);
+    float p    = (1.0 - v_texcoord.y) * float(lattice) - 0.5; // the one flip: lattice row 0 is the bottom
+    float bf   = floor(p);
+    float f    = p - bf;
+    vec2  wy[4];
+    bsplineWeights(vec2(f), wy);
+    float g = 1.0 - f;
+    float d[4] = float[4](-0.5 * g * g, 1.5 * f * f - 2.0 * f, -1.5 * f * f + f + 0.5, 0.5 * f * f);
+    ivec4 xs, ys;
+    cellQuad(ivec2(0, int(bf)), ivec2(1, lattice), true, xs, ys);
+    vec4  s  = vec4(0.0);
+    float dx = 0.0, dyb = 0.0;
+    for (int y = 0; y < 4; y++) {
+        vec4 r = texelFetch(rows, ivec2(column, ys[y]), 0);
+        s.yzw += wy[y].y * r.xyz;
+        dx += wy[y].y * r.w;
+        dyb += d[y] * r.x;
+    }
     float b = s.y;
     // the sketch's central differences over +-1 cell: twice the derivative per cell
-    float hx = 2.0 * dx.y, hy = 2.0 * dy.y;
+    float hx = 2.0 * dx, hy = 2.0 * dyb;
     vec3  n = normalize(vec3(-hx * 4.0, -hy * 4.0, 1.0));
     vec3  L = normalize(vec3(-0.5, 0.6, 0.65));
     float w = max(fwidth(b) * 1.2, 0.004);
